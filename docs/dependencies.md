@@ -1,4 +1,6 @@
 LiteEth Python Dependencies
-liteeth
+LiteEth
+LiteX
+Migen
 
 

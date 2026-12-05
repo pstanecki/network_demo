@@ -1,0 +1,13 @@
+Prelim LiteEth config
+vendor: lattice
+device: ice40-hx8k-ct256
+toolchain: icestorm
+clk_freq: 50000000
+phy: LiteEthPHYRMII
+core: udp
+mac_address: 0x020000000001
+ip_address: 192.168.50.2
+udp_ports:
+  app:
+    mode: raw
+    data_width: 8
