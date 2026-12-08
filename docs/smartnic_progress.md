@@ -1,0 +1,7 @@
+UDP echo works in simulation, but we haven’t gotten a reply on hardware. The immediate blocker is corrupted Ethernet data arriving at the FPGA’s RMII inputs. The final goal is still to use the second FPGA’s SHA-256 accelerator to verify HMAC tags on UDP telemetry.
+
+- Networking FPGA: LiteEth and the echo wrapper passed an RMII simulation with ARP and Python-compatible UDP replies. The HX8K echo build passed timing with the assigned pins and loads successfully into SRAM. Echo RTL · Pin map
+- SHA FPGA: Both ends of the inter-FPGA link work in simulation with independent clocks. Two SHA requests produced the same HMAC as Python, and the link recovered from a missing acknowledgment. The physical link still needs a second available FPGA, and the simulated HMAC test still needs to be integrated into the UDP receive path. Link testbench
+- Hardware bring-up: We measured 49.998–49.999 MHz at the Waveshare and verified the FPGA saw 50 MHz on H16 with shared ground. The PC and PHY established a 100 Mb/s link, but the PC got no ARP reply. The FPGA’s raw capture saw the Ethernet preamble and, in one capture, the broadcast destination correctly. The bytes that followed were corrupted on both sampling edges, before LiteEth parsed them.
+
+Next bench test: Run the Pico PHY checker on MDC and MDIO. The FPGA’s MDIO diagnostic returned invalid all-zero reads, so we don’t yet know whether the PHY is recording Ethernet receive errors. A valid read will help narrow down whether to focus on the cable side or the RMII connection. After hardware ec

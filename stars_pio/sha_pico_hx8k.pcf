@@ -1,0 +1,13 @@
+# ECE270 breakout board rev 2 on iCE40HX8K-CT256.
+set_io hwclk J3         # Onboard 12 MHz oscillator
+set_io data_in[0] C3    # pb[0]
+set_io data_in[1] B3    # pb[1]
+set_io data_in[2] C4    # pb[2]
+set_io data_in[3] C5    # pb[3]
+set_io cs_n A5          # pb[8]
+set_io req B6           # pb[9]
+set_io data_out[0] R5   # left[0]
+set_io data_out[1] R2   # left[1]
+set_io data_out[2] P15  # left[2]
+set_io data_out[3] M16  # left[3]
+set_io ack B2           # right[0]

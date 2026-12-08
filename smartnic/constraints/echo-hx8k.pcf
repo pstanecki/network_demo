@@ -1,0 +1,8 @@
+set_io hwclk J3
+set_io rmii_ref_clk H16     # left[5], global clock input
+set_io rmii_crs_dv F14      # left[4]
+set_io rmii_rx_data[0] D15  # left[6]
+set_io rmii_rx_data[1] C16  # left[7]
+set_io rmii_tx_data[0] R2   # left[1]
+set_io rmii_tx_data[1] P15  # left[2]
+set_io rmii_tx_en M16       # left[3]

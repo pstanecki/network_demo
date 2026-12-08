@@ -1,7 +1,10 @@
 // SHA-board end of the byte-wide link defined by sha_link_master.
+// The Pico demo uses two transfers per byte, most-significant nibble first.
 // SCLK and CS cross into the local SHA clock domain as control signals.
 // The sender holds the corresponding data bus stable across each handshake.
-module sha_link_target (
+module sha_link_target #(
+    parameter bit NIBBLE_LINK = 1'b0
+) (
     input  logic       clk,
     input  logic       n_rst,
     input  logic       link_cs_n,
@@ -19,18 +22,21 @@ module sha_link_target (
     logic transaction_n_rst, byte_pending;
     logic [15:0] bytes_left;
     logic input_valid, input_ready, output_valid, output_ready;
-    logic [7:0] digest_byte;
+    logic [7:0] input_byte, digest_byte;
+    logic [3:0] input_high, digest_low;
+    logic have_high_nibble, have_low_nibble;
 
     // Releasing CS also aborts a partial request locally.
     assign transaction_n_rst = n_rst && !cs_sync;
     assign byte_pending = transaction_n_rst && sclk_sync && state == WAIT_REQUEST;
-    assign input_valid = byte_pending && phase != DIGEST;
-    assign output_ready = byte_pending && phase == DIGEST;
+    assign input_valid = byte_pending && phase != DIGEST && (!NIBBLE_LINK || have_high_nibble);
+    assign input_byte = NIBBLE_LINK ? {input_high, link_to_sha[3:0]} : link_to_sha;
+    assign output_ready = byte_pending && phase == DIGEST && (!NIBBLE_LINK || !have_low_nibble);
 
     sha_byte_endpoint endpoint (
         .clk(clk),
         .n_rst(transaction_n_rst),
-        .input_byte(link_to_sha),
+        .input_byte(input_byte),
         .input_valid(input_valid),
         .input_ready(input_ready),
         .output_byte(digest_byte),
@@ -57,20 +63,30 @@ module sha_link_target (
             state <= WAIT_REQUEST;
             phase <= LENGTH_HIGH;
             bytes_left <= '0;
+            input_high <= '0;
+            digest_low <= '0;
+            have_high_nibble <= 1'b0;
+            have_low_nibble <= 1'b0;
             link_from_sha <= '0;
             link_done <= 1'b0;
         end else begin
             case (state)
                 WAIT_REQUEST: begin
-                    if (input_valid && input_ready) begin
+                    if (NIBBLE_LINK && byte_pending && phase != DIGEST && !have_high_nibble) begin
+                        // Hold the first nibble locally until the endpoint accepts the byte.
+                        input_high <= link_to_sha[3:0];
+                        have_high_nibble <= 1'b1;
+                        state <= ASSERT_ACK;
+                    end else if (input_valid && input_ready) begin
+                        have_high_nibble <= 1'b0;
                         case (phase)
                             LENGTH_HIGH: begin
-                                bytes_left[15:8] <= link_to_sha;
+                                bytes_left[15:8] <= input_byte;
                                 phase <= LENGTH_LOW;
                             end
                             LENGTH_LOW: begin
-                                bytes_left[7:0] <= link_to_sha;
-                                if ({bytes_left[15:8], link_to_sha} == 16'd0)
+                                bytes_left[7:0] <= input_byte;
+                                if ({bytes_left[15:8], input_byte} == 16'd0)
                                     phase <= DIGEST;
                                 else
                                     phase <= MESSAGE;
@@ -83,8 +99,18 @@ module sha_link_target (
                             default: ;
                         endcase
                         state <= ASSERT_ACK;
+                    end else if (NIBBLE_LINK && byte_pending && phase == DIGEST && have_low_nibble) begin
+                        link_from_sha <= {4'b0, digest_low};
+                        have_low_nibble <= 1'b0;
+                        state <= ASSERT_ACK;
                     end else if (output_ready && output_valid) begin
-                        link_from_sha <= digest_byte;
+                        if (NIBBLE_LINK) begin
+                            link_from_sha <= {4'b0, digest_byte[7:4]};
+                            digest_low <= digest_byte[3:0];
+                            have_low_nibble <= 1'b1;
+                        end else begin
+                            link_from_sha <= digest_byte;
+                        end
                         state <= ASSERT_ACK;
                     end
                 end
