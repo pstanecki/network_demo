@@ -1,8 +1,10 @@
-Prelim LiteEth config
+# Prelim LiteEth config
 vendor: lattice
 device: ice40-hx8k-ct256
 toolchain: icestorm
-clk_freq: 50000000
+# system clk freq
+# RMII has a 50 MHz input that the system cannot meet
+clk_freq: 40000000
 phy: LiteEthPHYRMII
 core: udp
 mac_address: 0x020000000001
@@ -11,3 +13,4 @@ udp_ports:
   app:
     mode: raw
     data_width: 8
+    listen_port: 5005

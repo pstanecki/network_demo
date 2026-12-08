@@ -1,62 +1,104 @@
 `timescale 1ns/1ps
-module t03_spi_interface_tb;
-    reg clk = 0, n_rst = 0, cs = 0, sclk = 0, mosi = 0;
-    wire miso, done, input_ready;
-    wire [63:0] message_length_bits;
-    wire start_valid, data_valid, digest_ready;
-    wire [31:0] data_out;
-    reg start_ready = 1, data_ready = 1, digest_valid = 0;
-    reg [255:0] digest = 256'h000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f;
-    reg [255:0] received;
-    integer words_seen = 0;
-    always #5 clk = ~clk;
-    t03_spi_interface dut (.*);
 
-    always @(posedge clk) if (data_valid && data_ready) begin
-        if (words_seen == 0 && data_out !== 32'h61626364) $fatal(1, "word 0 %h", data_out);
-        if (words_seen == 1 && data_out !== 32'h65000000) $fatal(1, "word 1 %h", data_out);
-        words_seen <= words_seen + 1;
-    end
-    task send_bit(input bit b);
-        begin mosi = b; #80; sclk = 1; #80; sclk = 0; end
+// Drive the same request bytes a physical bus adapter will send.
+module t03_spi_interface_tb;
+    logic clk = 0, n_rst = 0;
+    logic [7:0] input_byte = 0;
+    logic input_valid = 0, output_ready = 0;
+    wire [7:0] output_byte;
+    wire input_ready, output_valid;
+
+    sha_byte_endpoint dut (.*);
+    always #12.5 clk = ~clk;
+
+    task automatic send_byte(input logic [7:0] data);
+        @(negedge clk);
+        input_byte = data;
+        input_valid = 1;
+        do @(posedge clk); while (!input_ready);
+        @(negedge clk);
+        input_valid = 0;
     endtask
-    task send_byte(input [7:0] b);
-        begin for (integer i=7; i>=0; i=i-1) send_bit(b[i]); end
+
+    task automatic send_length(input logic [15:0] length);
+        send_byte(length[15:8]);
+        send_byte(length[7:0]);
     endtask
-    task header(input [63:0] bits);
-        begin for (integer i=7; i>=0; i=i-1) send_byte(bits >> (i*8)); end
-    endtask
-    task supply_digest;
-        begin wait(digest_ready); @(negedge clk); digest_valid = 1;
-              @(negedge clk); digest_valid = 0; wait(done); end
-    endtask
-    task read_digest;
-        begin
-            received = 0;
-            for (integer i=0; i<256; i=i+1) begin
-                #80; sclk=1; #80; received = {received[254:0], miso}; sclk=0;
-            end
-            #100;
-            if (received !== digest) $fatal(1, "bad digest %h", received);
+
+    task automatic read_digest(output logic [255:0] digest);
+        logic [7:0] first_byte;
+
+        do @(negedge clk); while (!output_valid);
+        first_byte = output_byte;
+        repeat (4) begin
+            @(negedge clk);
+            if (!output_valid || output_byte !== first_byte)
+                $fatal(1, "digest byte changed while the reader was stalled");
         end
+        output_ready = 1;
+        for (int i = 0; i < 32; i++) begin
+            @(posedge clk);
+            if (!output_valid)
+                $fatal(1, "digest ended at byte %0d", i);
+            digest[255 - 8*i -: 8] = output_byte;
+        end
+        @(negedge clk);
+        if (output_valid)
+            $fatal(1, "digest exceeded 32 bytes");
+        output_ready = 0;
     endtask
+
+    localparam logic [191:0] TELEMETRY = {80'h4e534841010312345678, "demo telemetry"};
+    logic [255:0] digest, inner_digest;
+
     initial begin
-        #30; n_rst=1; #100; cs=1; #100;
-        header(40); wait(input_ready);
-        send_byte("a"); send_byte("b"); send_byte("c");
-        data_ready=0; send_byte("d"); #100;
-        if (!data_valid || data_out !== 32'h61626364 || input_ready)
-            $fatal(1, "word not held under backpressure");
-        #100; data_ready=1; wait(input_ready); #50; send_byte("e");
-        if (message_length_bits !== 64'd40) $fatal(1, "bad length");
-        supply_digest(); read_digest();
-        if (words_seen != 2) $fatal(1, "bad word count");
-        cs=0; #100; cs=1; #100;
-        header(0); supply_digest(); read_digest();
-        cs=0; #100;
-        if (done) $fatal(1, "CS failed to clear transaction");
-        $display("PASS: words, partial word, digest, empty message");
+        repeat (2) @(negedge clk);
+        n_rst = 1;
+
+        send_length(16'd3);
+        send_byte("a");
+        send_byte("b");
+        send_byte("c");
+        read_digest(digest);
+        if (digest !== 256'hba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad)
+            $fatal(1, "incorrect SHA-256 for abc: %h", digest);
+
+        send_length(16'd0);
+        read_digest(digest);
+        if (digest !== 256'he3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855)
+            $fatal(1, "incorrect SHA-256 for empty request: %h", digest);
+
+        // Exercise a nonzero high length byte, multiple SHA blocks and all 256 byte values.
+        send_length(16'd300);
+        for (int i = 0; i < 300; i++)
+            send_byte(8'(i));
+        read_digest(digest);
+        if (digest !== 256'h7728ae2f2c36e2aaafbe79ca14c87ae2f89e7c88c4390ecbbf82dce88706958d)
+            $fatal(1, "incorrect SHA-256 for 300-byte request: %h", digest);
+
+        // Act as the future HMAC controller using the Python demo's 20-byte key.
+        send_length(16'd88);
+        for (int i = 0; i < 64; i++)
+            send_byte((i < 20 ? 8'h0b : 8'h00) ^ 8'h36);
+        for (int i = 0; i < 24; i++)
+            send_byte(TELEMETRY[191 - 8*i -: 8]);
+        read_digest(inner_digest);
+
+        send_length(16'd96);
+        for (int i = 0; i < 64; i++)
+            send_byte((i < 20 ? 8'h0b : 8'h00) ^ 8'h5c);
+        for (int i = 0; i < 32; i++)
+            send_byte(inner_digest[255 - 8*i -: 8]);
+        read_digest(digest);
+        if (digest !== 256'ha05429c1d40237c8b5583e99244a82f71ee52c0e0fa22248d117e3b1fda75ed9)
+            $fatal(1, "incorrect HMAC-SHA-256 for demo telemetry: %h", digest);
+
+        $display("PASS: byte endpoint SHA-256 and two-request HMAC match Python vectors");
         $finish;
     end
-    initial begin #1000000; $fatal(1, "timeout"); end
+
+    initial begin
+        #200000;
+        $fatal(1, "byte endpoint test timed out");
+    end
 endmodule
