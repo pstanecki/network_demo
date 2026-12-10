@@ -41,6 +41,8 @@ module sha_link_master #(
     phase_t phase;
 
     (* async_reg = "true" *) logic done_meta, done_sync;
+    logic [1:0] done_history;
+    logic done_stable;
     logic [TIMEOUT_WIDTH-1:0] timeout_count;
     logic [IDLE_WIDTH-1:0] idle_count;
     logic [15:0] bytes_left;
@@ -50,16 +52,25 @@ module sha_link_master #(
     assign command_ready = n_rst && state == IDLE;
     assign message_ready = n_rst && state == WAIT_MESSAGE;
     assign result_valid = n_rst && state == RESULT;
-    assign waiting_for_link = ((state == SELECT || state == WAIT_RELEASE) && done_sync)
-                           || (state == WAIT_ACK && !done_sync);
+    assign waiting_for_link = ((state == SELECT || state == WAIT_RELEASE) && done_stable)
+                           || (state == WAIT_ACK && !done_stable);
 
     always_ff @(posedge clk or negedge n_rst) begin
         if (!n_rst) begin
             done_meta <= 1'b0;
             done_sync <= 1'b0;
+            done_history <= '0;
+            done_stable <= 1'b0;
         end else begin
             done_meta <= link_done;
             done_sync <= done_meta;
+            // Ignore brief pulses on the external ACK line. A real ACK is
+            // held by the target until the master changes the strobe.
+            done_history <= {done_history[0], done_sync};
+            if (&{done_history, done_sync})
+                done_stable <= 1'b1;
+            else if (!(|{done_history, done_sync}))
+                done_stable <= 1'b0;
         end
     end
 
@@ -104,7 +115,7 @@ module sha_link_master #(
                         phase <= LENGTH_HIGH;
                         state <= SELECT;
                     end
-                    SELECT: if (!done_sync) begin
+                    SELECT: if (!done_stable) begin
                         link_cs_n <= 1'b0;
                         state <= STROBE;
                     end
@@ -117,13 +128,13 @@ module sha_link_master #(
                         link_sclk <= 1'b1;
                         state <= WAIT_ACK;
                     end
-                    WAIT_ACK: if (done_sync) begin
+                    WAIT_ACK: if (done_stable) begin
                         if (phase == DIGEST)
                             result_digest <= {result_digest[247:0], link_from_sha};
                         link_sclk <= 1'b0;
                         state <= WAIT_RELEASE;
                     end
-                    WAIT_RELEASE: if (!done_sync) begin
+                    WAIT_RELEASE: if (!done_stable) begin
                         case (phase)
                             LENGTH_HIGH: begin
                                 link_to_sha <= bytes_left[7:0];

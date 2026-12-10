@@ -10,8 +10,8 @@ module sha_link_tb;
 
     wire link_cs_n, link_sclk, target_done;
     wire [7:0] link_to_sha, link_from_sha;
-    logic mask_ack = 0;
-    wire link_done = target_done && !mask_ack;
+    logic mask_ack = 0, pulse_ack = 0;
+    wire link_done = (target_done && !mask_ack) || pulse_ack;
 
     always #12.5 clk = ~clk;
     always #17.5 sha_clk = ~sha_clk;
@@ -71,6 +71,17 @@ module sha_link_tb;
         repeat (40) @(negedge clk);
         send_byte("b");
         send_byte("c");
+        // Inject a short false ACK while the target is computing the digest.
+        wait (target_done);
+        wait (!target_done);
+        wait (link_sclk);
+        @(negedge clk);
+        pulse_ack = 1;
+        @(negedge clk);
+        pulse_ack = 0;
+        repeat (5) @(negedge clk);
+        if (!link_sclk || target_done)
+            $fatal(1, "master advanced on a short false ACK");
         read_result(0, digest);
         if (digest !== 256'hba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad)
             $fatal(1, "incorrect SHA-256 for abc: %h", digest);
@@ -118,7 +129,7 @@ module sha_link_tb;
         if (digest !== 256'he3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855)
             $fatal(1, "incorrect SHA-256 after recovering from timeout: %h", digest);
 
-        $display("PASS: SHA link digests, two-request HMAC, timeout and recovery");
+        $display("PASS: SHA link digests, false ACK rejection, two-request HMAC, timeout and recovery");
         $finish;
     end
 

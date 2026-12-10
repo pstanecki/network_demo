@@ -47,31 +47,30 @@ logic [31:0] selected_k;
 logic [31:0] a, b, c, d, e, f, g , h;
 logic [255:0] hash_state_reg;
 
-//round counter
+//round counter and current round constant
 always_ff @(posedge clk or negedge n_rst) begin
 	if (!n_rst) begin
 		round_index <= 6'd0;
+		selected_k <= SHA256_K[2047 -: 32];
 	end
 	else if (LOAD_BLOCK) begin
 		round_index <= 6'd0;
+		selected_k <= SHA256_K[2047 -: 32];
 	end
 	else if (ROUND_EN && (round_index < 6'd63)) begin
 		round_index <= round_index + 6'd1;
+		selected_k <= SHA256_K[2047 - 32*(round_index + 6'd1) -: 32];
 	end
 end
 
 //tell the external fsm that the current round is the last one
 assign PASS_DONE = ROUND_EN && (round_index == 6'd63);
 
-//k lookup: supplies one 32-bit  constant for current round
-assign selected_k = SHA256_K[2047 - 32*round_index -: 32];
-
 t03_message_scheduler u_message_scheduler (
 	.clk		(clk),
 	.n_rst		(n_rst),
 	.LOAD_INIT	(LOAD_BLOCK),
 	.ROUND_EN	(ROUND_EN),
-	.round_index	(round_index),
 	.padded_block	(padded_block),
 	.w		(scheduler_w)
 );

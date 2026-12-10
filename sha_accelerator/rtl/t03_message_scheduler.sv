@@ -3,7 +3,6 @@ module t03_message_scheduler (
     input logic n_rst,
     input logic LOAD_INIT,
     input logic ROUND_EN,
-    input logic [5:0] round_index,
     input logic [511:0] padded_block,
     output logic [31:0] w
 );
@@ -26,8 +25,8 @@ always_ff @(posedge clk or negedge n_rst) begin
             w_buffer[i] <= padded_block[511 - 32*i -: 32];
         end                   
     end
-    else if (ROUND_EN && (round_index >= 6'd16)) begin
-        for (int i = 0; i < 15; i++) begin
+    else if (ROUND_EN) begin
+    	for (int i = 0; i < 15; i++) begin
             w_buffer[i] <= w_buffer[i+1];
         end
 	w_buffer[15] <= expanded_word;
@@ -45,18 +44,14 @@ always_comb begin
     
     expanded_word = w_buffer[0] + small_sigma0 + w_buffer[9] + small_sigma1;
 
-    if (round_index < 16) begin
-        w = w_buffer[round_index];
-    end
-    else begin
-        w = expanded_word;
-    end
 end
 
 
 
-
                                                       
+//oldest word feeds the current round
+assign w = w_buffer[0];
+
 endmodule
 
 
